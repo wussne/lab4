@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Музыкальные произведения</title>
+<style>
+body{font:16px Arial;color:#172c41;margin:28px auto;width:930px}
+h1{font-size:26px} h2{font-size:20px;margin-top:24px}
+a{float:right;color:#135b78;font-size:16px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px;border-bottom:1px solid #ccd6dc}
+th{background:#e8f1f5}
+button,input,select{font:inherit;border:1px solid #abbcca;
+ padding:6px;border-radius:4px;background:white;color:inherit}
+button{cursor:pointer;color:#115774}
+button:hover,button[type=submit]{background:#135b78;color:white}
+form{display:flex;gap:8px;align-items:end}
+input{display:block;width:138px;margin-top:5px}
+input[type=number]{width:90px}
+output{display:block;color:#126447;margin-top:14px}
+</style>
+<h1><a href="/docs">Swagger UI</a>Музыкальные произведения</h1>
+Сортировать по полю <select id="sort"></select>
+<select id="order">
+<option value="asc">По возрастанию</option>
+<option value="desc">По убыванию</option>
+</select>
+<p></p>
+<table id="list"></table>
+<h2 id="heading">Новое произведение</h2>
+<form id="editor">
+<label>Название<input name="title" maxlength="100" required></label>
+<label>Исполнитель<input name="artist" maxlength="100" required></label>
+<label>Жанр<input name="genre" maxlength="50" required></label>
+<label>Секунды<input name="duration" type="number" min="1" required></label>
+<label>Год<input name="year" type="number" min="1" max="9999" required></label>
+<button type="submit">Сохранить</button>
+<button type="reset">Сброс</button>
+</form>
+<output id="message"></output>
+<h2>Статистика по числовым полям</h2>
+<table id="stats"></table>
+<script>
+const el = id => document.getElementById(id);
+const form = el('editor');
+const fields = {id:'ID', title:'Название', artist:'Исполнитель',
+ genre:'Жанр', duration:'Длительность, с', year:'Год'};
+let current = null;
+for (const [key,label] of Object.entries(fields))
+  el('sort').add(new Option(label,key));
+
+// Показываем метод, адрес и код ответа последнего запроса.
+async function api(url, method='GET', data) {
+  const r = await fetch(url, {method, body:JSON.stringify(data),
+    headers:{'Content-Type':'application/json'}});
+  el('message').textContent = method+' '+url+' — '+r.status;
+  if (!r.ok) {
+    el('message').textContent += ' Проверьте данные и обновите страницу';
+    throw Error(r.status);
+  }
+  if (r.status !== 204) return r.json();
+}
+
+function edit(item) {
+  current = item.id;
+  el('heading').textContent = 'Изменение записи № '+current;
+  for (const input of form.querySelectorAll('input'))
+    input.value = item[input.name];
+}
+form.onreset = () => {
+  current = null;
+  el('heading').textContent = 'Новое произведение';
+};
+
+// После изменения заново запрашиваем список и статистику.
+async function refresh(keep=false) {
+  const previous = el('message').textContent;
+  const url = '/works?sort='+el('sort').value+'&order='+el('order').value;
+  const items = await api(url);
+  const info = await api('/works/stats');
+  const table = el('list');
+  table.innerHTML = '';
+  const head = table.insertRow();
+  for (const name of [...Object.values(fields),'Действия'])
+    head.appendChild(document.createElement('th')).textContent = name;
+  for (const item of items) {
+    const row = table.insertRow();
+    for (const key of Object.keys(fields))
+      row.insertCell().textContent = item[key];
+    const cell = row.insertCell();
+    cell.innerHTML = '<button>Изменить</button> <button>Удалить</button>';
+    cell.firstChild.onclick = () => edit(item);
+    cell.lastChild.onclick = async () => {
+      if (!confirm('Удалить «'+item.title+'»?')) return;
+      await api('/works/'+item.id,'DELETE');
+      form.reset();
+      await refresh(true);
+    };
+  }
+  el('stats').innerHTML = '<tr><th>Поле</th><th>Минимум</th>'+
+    '<th>Среднее</th><th>Максимум</th></tr>';
+  for (const [key,s] of Object.entries(info)) {
+    const row = el('stats').insertRow();
+    row.insertCell().textContent = fields[key];
+    for (const v of [s.min,s.avg,s.max])
+      row.insertCell().textContent = v == null ? '—' : +v.toFixed(2);
+  }
+  el('message').textContent = keep ? previous : 'GET '+url+' — 200';
+}
+form.onsubmit = async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  data.duration = Number(data.duration);
+  data.year = Number(data.year);
+  if (current) await api('/works/'+current,'PUT',data);
+  else await api('/works','POST',data);
+  form.reset();
+  await refresh(true);
+};
+el('sort').onchange = el('order').onchange = () => refresh();
+refresh();
+</script>
+</html>

@@ -47,3 +47,27 @@ class MusicTests(unittest.TestCase):
         self.assertEqual(c.get("/works?sort=bad").status_code, 422)
         self.assertEqual(c.delete("/works/999").status_code, 404)
         self.assertEqual(c.put("/works/999", json=song).status_code, 404)
+
+    def test_patch(self):
+        url = "/works/1"
+        before = c.get(url).json()
+        self.addCleanup(c.put, url, json={k: v for k, v in before.items()
+                                          if k != "id"})
+        for _ in range(2):
+            r = c.patch(url, json={"duration": 230})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json(), dict(before, duration=230))
+        c.patch(url, json={"year": 2025, "genre": "Рок"})
+        expected = dict(before, duration=230, year=2025, genre="Рок")
+        self.assertEqual(c.get(url).json(), expected)
+        self.assertEqual(c.get("/works/stats").json()["duration"]["avg"],
+                         (180 + 230 + 240) / 3)
+
+    def test_patch_errors(self):
+        before = c.get("/works/1").json()
+        for bad in [{}, {"duration": 0}, {"artist": None}, {"genre": " "},
+                    {"id": 5}, {"year": 2000, "wrong": 1}]:
+            self.assertEqual(c.patch("/works/1", json=bad).status_code, 422)
+        self.assertEqual(c.get("/works/1").json(), before)
+        self.assertEqual(c.patch("/works/999", json={"year": 2020}).status_code,
+                         404)

@@ -27,6 +27,14 @@ output{display:block;color:#126447;margin-top:14px}
 <p></p>
 <table id="list"></table>
 <h2 id="heading">Новое произведение</h2>
+<p id="mode" hidden>
+  <label>Способ сохранения
+    <select id="method">
+      <option value="PATCH">PATCH — только изменённые поля</option>
+      <option value="PUT">PUT — заменить запись целиком</option>
+    </select>
+  </label>
+</p>
 <form id="editor">
 <label>Название<input name="title" maxlength="100" required></label>
 <label>Исполнитель<input name="artist" maxlength="100" required></label>
@@ -44,7 +52,7 @@ const el = id => document.getElementById(id);
 const form = el('editor');
 const fields = {id:'ID', title:'Название', artist:'Исполнитель',
  genre:'Жанр', duration:'Длительность, с', year:'Год'};
-let current = null;
+let current = null, original = null;
 for (const [key,label] of Object.entries(fields))
   el('sort').add(new Option(label,key));
 
@@ -62,12 +70,16 @@ async function api(url, method='GET', data) {
 
 function edit(item) {
   current = item.id;
+  original = item;
+  el('mode').hidden = false;
+  el('method').value = 'PATCH';
   el('heading').textContent = 'Изменение записи № '+current;
   for (const input of form.querySelectorAll('input'))
     input.value = item[input.name];
 }
 form.onreset = () => {
-  current = null;
+  current = original = null;
+  el('mode').hidden = true;
   el('heading').textContent = 'Новое произведение';
 };
 
@@ -111,8 +123,21 @@ form.onsubmit = async event => {
   const data = Object.fromEntries(new FormData(form));
   data.duration = Number(data.duration);
   data.year = Number(data.year);
-  if (current) await api('/works/'+current,'PUT',data);
-  else await api('/works','POST',data);
+  if (!current) {
+    await api('/works','POST',data);
+  } else if (el('method').value === 'PUT') {
+    await api('/works/'+current,'PUT',data);
+  } else {
+    // Отправляем только отличия от записи на момент открытия формы.
+    const changes = {};
+    for (const key of Object.keys(data))
+      if (data[key] !== original[key]) changes[key] = data[key];
+    if (!Object.keys(changes).length) {
+      el('message').textContent = 'Измените хотя бы одно поле для PATCH';
+      return;
+    }
+    await api('/works/'+current,'PATCH',changes);
+  }
   form.reset();
   await refresh(true);
 };

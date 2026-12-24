@@ -2,11 +2,12 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
+from typing_extensions import TypedDict
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, with_config
 
 app = FastAPI(title="Музыкальные произведения")
 DB = os.getenv("DB_PATH", "music.db")
@@ -21,6 +22,18 @@ class Work(BaseModel):
     genre: str = Field(min_length=1, max_length=50)
     duration: int = Field(gt=0, description="Длительность в секундах")
     year: int = Field(ge=1, le=9999)
+
+
+# Поля разрешено пропускать, но передавать null нельзя.
+@with_config(ConfigDict(str_strip_whitespace=True, extra="forbid",
+                        json_schema_extra={"minProperties": 1,
+                                           "examples": [{"duration": 230}]}))
+class WorkPatch(TypedDict, total=False):
+    title: Annotated[str, Field(min_length=1, max_length=100)]
+    artist: Annotated[str, Field(min_length=1, max_length=100)]
+    genre: Annotated[str, Field(min_length=1, max_length=50)]
+    duration: Annotated[int, Field(gt=0, description="Секунды")]
+    year: Annotated[int, Field(ge=1, le=9999)]
 
 
 class Record(Work):
@@ -106,6 +119,26 @@ def replace(work_id: int, work: Work):
         sql = """UPDATE works SET title=:title, artist=:artist,
                  genre=:genre, duration=:duration, year=:year WHERE id=:id"""
         db.execute(sql, dict(work.model_dump(), id=work_id))
+        return find(db, work_id)
+
+
+@app.patch("/works/{work_id}", response_model=Record,
+           summary="Частично обновить произведение",
+           responses={404: {"description": "Произведение не найдено"}})
+def patch_work(work_id: int, changes: WorkPatch):
+    """Передайте одно или несколько полей. Остальные сохранятся.
+
+    Например, {"duration": 230} меняет только длительность в секундах.
+    Пустой объект, null, изменение id и неизвестные поля дают ошибку 422.
+    В ответе возвращается вся обновлённая запись.
+    """
+    if not changes:
+        raise HTTPException(422, "Укажите хотя бы одно поле")
+    # Имена разрешены схемой WorkPatch, значения передаются параметрами.
+    columns = ", ".join(f"{key}=:{key}" for key in changes)
+    with connection() as db:
+        db.execute(f"UPDATE works SET {columns} WHERE id=:id",
+                   dict(changes, id=work_id))
         return find(db, work_id)
 
 
